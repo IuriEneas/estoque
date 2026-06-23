@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+
+<helmet>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; margin: 0; }
+    ::-webkit-scrollbar { width: 10px; }
+    ::-webkit-scrollbar-track { background: #dedad0; }
+    ::-webkit-scrollbar-thumb { background: #333; border: 2px solid #000; }
+    ::-webkit-scrollbar-corner { background: #dedad0; }
+  </style>
+</helmet>
+
+<input type="file" id="wallpaper-input" accept="image/*" style="display:none" onChange="{{ handleWallpaperChange }}">
+
+<div id="desktop-bg" style="width:100vw;height:100vh;position:relative;overflow:hidden;font-family:'IBM Plex Mono',monospace;background-color:#f5f2ea;background-image:linear-gradient(rgba(0,0,0,.065) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.065) 1px,transparent 1px);background-size:24px 24px;">
+
+  <!-- TOP BAR: logo | [taskbar] | clock -->
+  <div style="position:absolute;top:0;left:0;right:0;height:36px;background:#1a1a1a;border-bottom:3px solid #000;display:flex;align-items:center;z-index:9999;">
+
+    <!-- Left: brand -->
+    <div style="display:flex;align-items:center;gap:11px;padding:0 14px;flex-shrink:0;">
+      <span style="font-family:'Playfair Display',serif;color:#a8e063;font-weight:900;font-size:16px;letter-spacing:-0.3px;">ESTOQUE.OS</span>
+      <div style="width:1px;height:18px;background:#3a3a3a;"></div>
+      <span style="color:#444;font-size:9px;letter-spacing:0.8px;text-transform:uppercase;">Gestão de Inventário</span>
+    </div>
+
+    <!-- Center: open windows taskbar (v10.0) -->
+    <div style="flex:1;display:flex;align-items:center;justify-content:center;gap:5px;overflow:hidden;padding:0 8px;min-width:0;">
+      {{ taskbarEl }}
+    </div>
+
+    <!-- Right: status + clock -->
+    <div style="display:flex;align-items:center;gap:10px;padding:0 14px;flex-shrink:0;">
+      <div style="display:flex;align-items:center;gap:5px;">
+        <div style="width:7px;height:7px;background:#a8e063;border-radius:50%;border:1.5px solid #000;"></div>
+        <span style="color:#555;font-size:9px;">online</span>
+      </div>
+      <span style="color:#a8e063;font-size:11px;font-weight:600;min-width:74px;text-align:right;letter-spacing:0.5px;font-variant-numeric:tabular-nums;">{{ clock }}</span>
+    </div>
+  </div>
+
+  <!-- DESKTOP (full height below topbar, no bottom taskbar — v10.0) -->
+  <div style="position:absolute;top:36px;left:0;right:0;bottom:0;overflow:hidden;">
+    {{ iconsEl }}
+    {{ windowsEl }}
+  </div>
+
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+
+class Component extends DCLogic {
+  state = {
+    products: [
+      { id: 1, nome: 'Notebook Dell XPS 15',       categoria: 'Eletrônicos',  quantidade: 15, preco: 8500 },
+      { id: 2, nome: 'Mouse Logitech MX Master 3', categoria: 'Periféricos',  quantidade: 42, preco: 450  },
+      { id: 3, nome: 'Teclado Mecânico Keychron K2',categoria: 'Periféricos', quantidade: 8,  preco: 680  },
+      { id: 4, nome: 'Monitor LG UltraWide 29"',   categoria: 'Eletrônicos',  quantidade: 0,  preco: 3200 },
+      { id: 5, nome: 'Webcam Logitech C920 HD',    categoria: 'Periféricos',  quantidade: 23, preco: 520  },
+      { id: 6, nome: 'SSD Samsung 870 EVO 1TB',    categoria: 'Armazenamento',quantidade: 31, preco: 380  },
+      { id: 7, nome: 'Headset HyperX Cloud II',    categoria: 'Áudio',        quantidade: 5,  preco: 620  },
+    ],
+    categories: ['Eletrônicos', 'Periféricos', 'Armazenamento', 'Áudio'],
+    windows: [],
+    selectedProduct: null,
+    editProduct: null,
+    formData: { nome: '', categoria: '', quantidade: '', preco: '' },
+    maxZ: 10,
+    clock: '',
+    nextId: 8,
+    deleteConfirm: null,
+    wallpaper: null,
+    searchWin: { query: '', selCats: [], selStatuses: [] },
+    catWin: { newName: '', editOld: null, editNew: '' },
+    // v8.0 — icon positions (draggable)
+    iconPos: {
+      table:      { x: 18, y: 24  },
+      new:        { x: 18, y: 108 },
+      edit:       { x: 18, y: 192 },
+      delete:     { x: 18, y: 276 },
+      report:     { x: 18, y: 360 },
+      categories: { x: 18, y: 444 },
+      search:     { x: 18, y: 528 },
+      wallpaper:  { x: 18, y: 612 },
+    },
+  };
+
+  // ── LIFECYCLE ─────────────────────────────────────────
+
+  componentDidMount() {
+    const tick = () => this.setState({ clock: new Date().toLocaleTimeString('pt-BR') });
+    tick();
+    this._timer = setInterval(tick, 1000);
+  }
+
+  componentWillUnmount() { clearInterval(this._timer); }
+
+  // v9.0 — apply wallpaper via DOM after render (DataURL too long for inline style hole)
+  componentDidUpdate() {
+    const el = document.getElementById('desktop-bg');
+    if (!el) return;
+    if (this.state.wallpaper) {
+      el.style.backgroundImage = `url(${this.state.wallpaper})`;
+      el.style.backgroundSize  = 'cover';
+      el.style.backgroundPosition = 'center';
+    } else {
+      el.style.backgroundImage = 'linear-gradient(rgba(0,0,0,.065) 1px,transparent 1px),linear-gradient(90deg,rgba(0,0,0,.065) 1px,transparent 1px)';
+      el.style.backgroundSize  = '24px 24px';
+      el.style.backgroundPosition = '';
+    }
+  }
+
+  // ── WINDOW MANAGER ────────────────────────────────────
+
+  getWindow(type) { return this.state.windows.find(w => w.type === type); }
+
+  openWindow(type, opts) {
+    const existing = this.getWindow(type);
+    if (existing) { this.focusWindow(existing.id); return; }
+    const id = Date.now(), newZ = this.state.maxZ + 1;
+    this.setState(s => ({ windows: [...s.windows, { id, type, zIndex: newZ, minimized: false, ...opts }], maxZ: newZ }));
+  }
+
+  focusWindow(id) {
+    const newZ = this.state.maxZ + 1;
+    this.setState(s => ({
+      windows: s.windows.map(w => w.id === id ? { ...w, zIndex: newZ, minimized: false } : w),
+      maxZ: newZ,
+    }));
+  }
+
+  closeWindow(id)    { this.setState(s => ({ windows: s.windows.filter(w => w.id !== id) })); }
+  minimizeWindow(id) { this.setState(s => ({ windows: s.windows.map(w => w.id === id ? { ...w, minimized: true } : w) })); }
+
+  // Window drag
+  startDrag(id, e) {
+    if (e.target.closest('[data-no-drag]') || e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    e.preventDefault();
+    const win = this.state.windows.find(w => w.id === id);
+    if (!win || win.maximized) return;
+    this.focusWindow(id);
+    const ox = e.clientX - win.x, oy = e.clientY - win.y;
+    const mv = ev => {
+      const nx = Math.max(0, Math.min(ev.clientX - ox, window.innerWidth - 100));
+      const ny = Math.max(36, Math.min(ev.clientY - oy, window.innerHeight - 80));
+      this.setState(s => ({ windows: s.windows.map(w => w.id === id ? { ...w, x: nx, y: ny } : w) }));
+    };
+    const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); };
+    document.addEventListener('mousemove', mv);
+    document.addEventListener('mouseup', up);
+  }
+
+  // v8.0 — Icon drag (with click-through for small movements)
+  startIconDrag(type, clickAction, e) {
+    e.preventDefault();
+    const pos = this.state.iconPos[type];
+    const sx = e.clientX, sy = e.clientY;
+    const ox = e.clientX - pos.x;
+    const oy = e.clientY - (pos.y + 36);
+    let dragged = false;
+    const mv = ev => {
+      if (Math.abs(ev.clientX - sx) > 5 || Math.abs(ev.clientY - sy) > 5) dragged = true;
+      if (dragged) {
+        const nx = Math.max(0, Math.min(ev.clientX - ox, window.innerWidth - 70));
+        const ny = Math.max(0, Math.min(ev.clientY - oy - 36, window.innerHeight - 36 - 80));
+        this.setState(s => ({ iconPos: { ...s.iconPos, [type]: { x: nx, y: ny } } }));
+      }
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', mv);
+      document.removeEventListener('mouseup', up);
+      if (!dragged) clickAction();
+    };
+    document.addEventListener('mousemove', mv);
+    document.addEventListener('mouseup', up);
+  }
+
+  // Resize (drag edges/corners like Windows)
+  startResize(id, dir, e) {
+    e.preventDefault();
+    e.stopPropagation();
+    const win = this.state.windows.find(w => w.id === id);
+    if (!win || win.maximized) return;
+    this.focusWindow(id);
+    const startX = e.clientX, startY = e.clientY;
+    const ox = win.x, oy = win.y, ow = win.w, oh = win.h;
+    const MIN_W = 300, MIN_H = 180;
+    const CUR = { n:'n-resize',s:'s-resize',e:'e-resize',w:'w-resize',ne:'ne-resize',nw:'nw-resize',se:'se-resize',sw:'sw-resize' };
+    document.documentElement.style.cursor = CUR[dir] || 'default';
+    document.documentElement.style.userSelect = 'none';
+    const mv = ev => {
+      const dx = ev.clientX - startX, dy = ev.clientY - startY;
+      let nx = ox, ny = oy, nw = ow, nh = oh;
+      if (dir.includes('e')) nw = Math.max(MIN_W, ow + dx);
+      if (dir.includes('s')) nh = Math.max(MIN_H, oh + dy);
+      if (dir.includes('w')) { nw = Math.max(MIN_W, ow - dx); nx = ox + ow - nw; }
+      if (dir.includes('n')) { nh = Math.max(MIN_H, oh - dy); ny = oy + oh - nh; if (ny < 0) { nh += ny; ny = 0; } }
+      this.setState(s => ({ windows: s.windows.map(w => w.id === id ? { ...w, x: nx, y: ny, w: nw, h: nh } : w) }));
+    };
+    const up = () => {
+      document.documentElement.style.cursor = '';
+      document.documentElement.style.userSelect = '';
+      document.removeEventListener('mousemove', mv);
+      document.removeEventListener('mouseup', up);
+    };
+    document.addEventListener('mousemove', mv);
+    document.addEventListener('mouseup', up);
+  }
+
+  // Maximize / restore (stores previous position)
+  toggleMaximize(id) {
+    const win = this.state.windows.find(w => w.id === id);
+    if (!win) return;
+    const newZ = Math.max(this.state.maxZ + 1, 200); // always above icons (z:50)
+    if (win.maximized) {
+      const rs = win.restoreState || { x: 120, y: 60, w: 640, h: 460 };
+      this.setState(s => ({
+        windows: s.windows.map(w => w.id === id ? { ...w, maximized: false, x: rs.x, y: rs.y, w: rs.w, h: rs.h, zIndex: newZ } : w),
+        maxZ: Math.max(s.maxZ, newZ),
+      }));
+    } else {
+      this.setState(s => ({
+        windows: s.windows.map(w => w.id === id ? { ...w, maximized: true, restoreState: { x: w.x, y: w.y, w: w.w, h: w.h }, zIndex: newZ } : w),
+        maxZ: Math.max(s.maxZ, newZ),
+      }));
+    }
+  }
+
+  // ── CRUD — PRODUTOS ───────────────────────────────────
+
+  calcStatus(qty) { const q = parseInt(qty) || 0; return q === 0 ? 'inativo' : q < 10 ? 'baixo' : 'ativo'; }
+
+  addProduct() {
+    const { formData, nextId, categories } = this.state;
+    if (!formData.nome.trim()) return;
+    const cat = formData.categoria.trim() || 'Geral';
+    const p = { id: nextId, nome: formData.nome.trim(), categoria: cat, quantidade: parseInt(formData.quantidade) || 0, preco: parseFloat(formData.preco) || 0 };
+    const newCats = categories.includes(cat) ? categories : [...categories, cat];
+    const win = this.getWindow('new');
+    this.setState(s => ({ products: [...s.products, p], categories: newCats, nextId: s.nextId + 1, formData: { nome: '', categoria: '', quantidade: '', preco: '' }, windows: win ? s.windows.filter(w => w.id !== win.id) : s.windows }));
+  }
+
+  updateProduct() {
+    const { formData, editProduct, categories } = this.state;
+    if (!formData.nome.trim() || !editProduct) return;
+    const cat = formData.categoria.trim() || 'Geral';
+    const newCats = categories.includes(cat) ? categories : [...categories, cat];
+    const win = this.getWindow('edit');
+    this.setState(s => ({
+      products: s.products.map(p => p.id === editProduct.id ? { ...p, nome: formData.nome.trim(), categoria: cat, quantidade: parseInt(formData.quantidade) || 0, preco: parseFloat(formData.preco) || 0 } : p),
+      categories: newCats, editProduct: null,
+      windows: win ? s.windows.filter(w => w.id !== win.id) : s.windows,
+    }));
+  }
+
+  deleteProduct(id) {
+    const win = this.getWindow('delete');
+    this.setState(s => ({
+      products: s.products.filter(p => p.id !== id),
+      selectedProduct: s.selectedProduct && s.selectedProduct.id === id ? null : s.selectedProduct,
+      deleteConfirm: null,
+      windows: win ? s.windows.filter(w => w.id !== win.id) : s.windows,
+    }));
+  }
+
+  openEditWin(product) {
+    const existing = this.getWindow('edit');
+    const fd = { nome: product.nome, categoria: product.categoria, quantidade: String(product.quantidade), preco: String(product.preco) };
+    if (existing) { this.setState({ editProduct: product, formData: fd }); this.focusWindow(existing.id); return; }
+    const id = Date.now(), newZ = this.state.maxZ + 1;
+    this.setState(s => ({ editProduct: product, formData: fd, windows: [...s.windows, { id, type: 'edit', title: 'Editar Produto.exe', icon: '✏️', x: 260, y: 120, w: 480, h: 450, zIndex: newZ, minimized: false }], maxZ: newZ }));
+  }
+
+  openDeleteWin(product) {
+    const existing = this.getWindow('delete');
+    if (existing) { this.setState({ deleteConfirm: product }); this.focusWindow(existing.id); return; }
+    const id = Date.now(), newZ = this.state.maxZ + 1;
+    this.setState(s => ({ deleteConfirm: product, windows: [...s.windows, { id, type: 'delete', title: 'Confirmar Exclusão.exe', icon: '⚠️', x: 360, y: 180, w: 400, h: 260, zIndex: newZ, minimized: false }], maxZ: newZ }));
+  }
+
+  // ── v8.0 CRUD — CATEGORIAS (integridade referencial) ──
+
+  addCategory() {
+    const { catWin, categories } = this.state;
+    const name = catWin.newName.trim();
+    if (!name || categories.includes(name)) return;
+    this.setState(s => ({ categories: [...s.categories, name], catWin: { ...s.catWin, newName: '' } }));
+  }
+
+  renameCategory(oldName) {
+    const newName = this.state.catWin.editNew.trim();
+    if (!newName || newName === oldName || this.state.categories.includes(newName)) {
+      this.setState(s => ({ catWin: { ...s.catWin, editOld: null, editNew: '' } })); return;
+    }
+    // Cascata: atualiza todos os produtos vinculados
+    this.setState(s => ({
+      categories: s.categories.map(c => c === oldName ? newName : c),
+      products:   s.products.map(p => p.categoria === oldName ? { ...p, categoria: newName } : p),
+      catWin: { ...s.catWin, editOld: null, editNew: '' },
+    }));
+  }
+
+  deleteCategory(name) {
+    const count = this.state.products.filter(p => p.categoria === name).length;
+    if (count > 0 && !window.confirm(`${count} produto(s) perderão esta categoria e passarão para "Sem Categoria". Continuar?`)) return;
+    this.setState(s => ({
+      categories: s.categories.filter(c => c !== name),
+      products:   s.products.map(p => p.categoria === name ? { ...p, categoria: 'Sem Categoria' } : p),
+    }));
+  }
+
+  // ── v9.0 — WALLPAPER (FileReader → Base64 DataURL) ────
+
+  handleWallpaperChange(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => this.setState({ wallpaper: ev.target.result });
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
+  removeWallpaper() { this.setState({ wallpaper: null }); }
+
+  // ── RENDER: TABLE WINDOW ──────────────────────────────
+
+  renderTableContent() {
+    const e = React.createElement;
+    const { products, selectedProduct, categories } = this.state;
+    const [q, setQ] = [this._tq || '', v => { this._tq = v; this.forceUpdate(); }];
+    const mono = "'IBM Plex Mono',monospace";
+    const SBG  = { ativo: '#a8e063', baixo: '#ffd166', inativo: '#ff6b6b' };
+    const fmt  = n => `R$ ${Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`;
+    const filtered = q ? products.filter(p => p.nome.toLowerCase().includes(q.toLowerCase()) || p.categoria.toLowerCase().includes(q.toLowerCase())) : products;
+
+    return e('div', { style: { flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' } },
+      // Toolbar
+      e('div', { 'data-no-drag': 'true', style: { padding: '7px 10px', borderBottom: '2.5px solid #000', background: '#e8e4da', display: 'flex', gap: 7, alignItems: 'center', flexShrink: 0 } },
+        e('button', { style: { padding: '5px 11px', background: '#a8e063', border: '2.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 10, fontWeight: 700, boxShadow: '2px 2px 0 #000' }, onClick: () => { this.setState({ formData: { nome: '', categoria: '', quantidade: '', preco: '' } }); this.openWindow('new', { title: 'Novo Produto.exe', icon: '📝', x: 220, y: 100, w: 480, h: 450 }); } }, '+ NOVO'),
+        e('button', { style: { padding: '5px 11px', background: selectedProduct ? '#ffd166' : '#c8c4bc', border: '2.5px solid #000', cursor: selectedProduct ? 'pointer' : 'default', fontFamily: mono, fontSize: 10, fontWeight: 700, boxShadow: selectedProduct ? '2px 2px 0 #000' : 'none', opacity: selectedProduct ? 1 : 0.5 }, onClick: () => selectedProduct && this.openEditWin(selectedProduct) }, '✏ EDITAR'),
+        e('button', { style: { padding: '5px 11px', background: selectedProduct ? '#ff6b6b' : '#c8c4bc', border: '2.5px solid #000', cursor: selectedProduct ? 'pointer' : 'default', fontFamily: mono, fontSize: 10, fontWeight: 700, boxShadow: selectedProduct ? '2px 2px 0 #000' : 'none', opacity: selectedProduct ? 1 : 0.5 }, onClick: () => selectedProduct && this.openDeleteWin(selectedProduct) }, '🗑 EXCLUIR'),
+        e('div', { style: { marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' } },
+          e('input', { type: 'text', placeholder: '🔍 buscar...', value: q, onChange: ev => setQ(ev.target.value), style: { padding: '4px 8px', border: '2px solid #000', background: '#fff', fontFamily: mono, fontSize: 10, width: 140, outline: 'none' } }),
+          e('span', { style: { fontSize: 9, color: '#888', whiteSpace: 'nowrap' } }, `${filtered.length}/${products.length}`),
+        ),
+      ),
+      // Table
+      e('div', { 'data-no-drag': 'true', style: { flex: 1, overflowY: 'auto' } },
+        e('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: 11 } },
+          e('thead', null,
+            e('tr', { style: { background: '#1a1a1a', color: '#f5f2ea', position: 'sticky', top: 0 } },
+              ...['#', 'PRODUTO', 'CATEGORIA', 'QTD', 'PREÇO', 'STATUS', '⚡'].map((h, i) =>
+                e('th', { key: i, style: { padding: '9px 10px', textAlign: i === 0 || i >= 3 ? 'center' : 'left', borderRight: i < 6 ? '1px solid #333' : 'none', fontWeight: 700, fontSize: 9, letterSpacing: 0.5, whiteSpace: 'nowrap', background: '#1a1a1a' } }, h)
+              )
+            )
+          ),
+          e('tbody', null,
+            filtered.length === 0
+              ? e('tr', null, e('td', { colSpan: 7, style: { textAlign: 'center', padding: 28, color: '#888', fontSize: 11 } }, '— nenhum produto encontrado —'))
+              : filtered.map((p, i) =>
+                  e('tr', { key: p.id, style: { background: selectedProduct && selectedProduct.id === p.id ? '#e0d5b8' : i % 2 === 0 ? '#f5f2ea' : '#ece9e0', borderBottom: '1.5px solid #d4d0c5', cursor: 'pointer' }, onClick: () => this.setState({ selectedProduct: this.state.selectedProduct && this.state.selectedProduct.id === p.id ? null : p }) },
+                    e('td', { style: { padding: '7px 10px', color: '#999', fontSize: 9, textAlign: 'center', borderRight: '1px solid #d4d0c5' } }, `#${p.id}`),
+                    e('td', { style: { padding: '7px 10px', fontWeight: 600, borderRight: '1px solid #d4d0c5', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.nome),
+                    e('td', { style: { padding: '7px 10px', color: '#555', borderRight: '1px solid #d4d0c5', textAlign: 'center', fontSize: 10 } }, p.categoria),
+                    e('td', { style: { padding: '7px 10px', fontWeight: 700, textAlign: 'center', borderRight: '1px solid #d4d0c5', color: p.quantidade === 0 ? '#c00' : p.quantidade < 10 ? '#996600' : '#1a1a1a' } }, p.quantidade),
+                    e('td', { style: { padding: '7px 14px 7px 10px', borderRight: '1px solid #d4d0c5', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmt(p.preco)),
+                    e('td', { style: { padding: '7px 10px', borderRight: '1px solid #d4d0c5', textAlign: 'center' } },
+                      e('span', { style: { background: SBG[this.calcStatus(p.quantidade)], border: '2px solid #000', padding: '2px 7px', fontSize: 9, fontWeight: 700, display: 'inline-block' } }, this.calcStatus(p.quantidade).toUpperCase())
+                    ),
+                    e('td', { style: { padding: '5px 8px', textAlign: 'center' } },
+                      e('div', { style: { display: 'flex', gap: 4, justifyContent: 'center' } },
+                        e('button', { style: { padding: '3px 8px', background: '#ffd166', border: '1.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 9, fontWeight: 600, boxShadow: '1px 1px 0 #000' }, onClick: ev => { ev.stopPropagation(); this.openEditWin(p); } }, '✏'),
+                        e('button', { style: { padding: '3px 8px', background: '#ff6b6b', border: '1.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 9, fontWeight: 600, boxShadow: '1px 1px 0 #000' }, onClick: ev => { ev.stopPropagation(); this.openDeleteWin(p); } }, '🗑'),
+                      )
+                    ),
+                  )
+                )
+          )
+        )
+      )
+    );
+  }
+
+  // ── RENDER: FORM WINDOW (novo/editar) ─────────────────
+
+  renderFormContent(isEdit) {
+    const e = React.createElement;
+    const { formData, categories } = this.state;
+    const mono = "'IBM Plex Mono',monospace";
+    const upd  = f => ev => this.setState(s => ({ formData: { ...s.formData, [f]: ev.target.value } }));
+    const inp  = { border: '2.5px solid #000', background: '#fff', fontFamily: mono, fontSize: 12, outline: 'none', width: '100%', padding: '9px 12px', boxSizing: 'border-box' };
+    const lbl  = { fontSize: 9, fontWeight: 700, color: '#666', textTransform: 'uppercase', letterSpacing: 1, display: 'block', marginBottom: 5 };
+
+    return e('div', { 'data-no-drag': 'true', style: { flex: 1, padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 13, overflowY: 'auto' } },
+      e('div', null, e('label', { style: lbl }, 'Nome do Produto *'), e('input', { style: inp, value: formData.nome, onChange: upd('nome'), placeholder: 'Ex: Notebook Dell XPS 15', autoFocus: !isEdit })),
+      e('div', null,
+        e('label', { style: lbl }, 'Categoria'),
+        e('select', { style: { ...inp, appearance: 'auto' }, value: formData.categoria, onChange: upd('categoria') },
+          e('option', { value: '' }, '— selecione ou digite abaixo —'),
+          ...categories.map(c => e('option', { key: c, value: c }, c))
+        ),
+        e('input', { style: { ...inp, marginTop: 5 }, value: formData.categoria, onChange: upd('categoria'), placeholder: 'Ou digite uma nova categoria...' }),
+      ),
+      e('div', { style: { display: 'flex', gap: 13 } },
+        e('div', { style: { flex: 1 } }, e('label', { style: lbl }, 'Quantidade'), e('input', { type: 'number', style: inp, value: formData.quantidade, onChange: upd('quantidade'), placeholder: '0', min: 0 })),
+        e('div', { style: { flex: 1 } }, e('label', { style: lbl }, 'Preço (R$)'),   e('input', { type: 'number', style: inp, value: formData.preco,      onChange: upd('preco'),      placeholder: '0,00', step: '0.01', min: 0 })),
+      ),
+      e('div', { style: { background: '#e8e4da', border: '2px solid #c8c4bc', padding: '8px 12px', fontSize: 10, color: '#777', lineHeight: 1.8 } },
+        '💡 Status automático: ', e('strong', { style: { color: '#1a6b2e' } }, 'ativo'), ' (≥10) · ', e('strong', { style: { color: '#8a6000' } }, 'baixo'), ' (<10) · ', e('strong', { style: { color: '#900' } }, 'inativo'), ' (0 un.)'
+      ),
+      e('div', { style: { display: 'flex', gap: 10, marginTop: 'auto', paddingTop: 4 } },
+        e('button', { style: { flex: 1, padding: '11px', background: '#a8e063', border: '2.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 11, fontWeight: 700, boxShadow: '3px 3px 0 #000' }, onClick: () => isEdit ? this.updateProduct() : this.addProduct() }, isEdit ? '💾 SALVAR ALTERAÇÕES' : '➕ ADICIONAR PRODUTO'),
+        e('button', { style: { padding: '11px 18px', background: 'transparent', border: '2.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 11, fontWeight: 600 }, onClick: () => { const w = this.getWindow(isEdit ? 'edit' : 'new'); if (w) this.closeWindow(w.id); } }, 'CANCELAR'),
+      ),
+    );
+  }
+
+  // ── RENDER: DELETE CONFIRM ────────────────────────────
+
+  renderDeleteContent() {
+    const e = React.createElement;
+    const { deleteConfirm } = this.state;
+    const mono = "'IBM Plex Mono',monospace";
+    return e('div', { 'data-no-drag': 'true', style: { flex: 1, padding: '24px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, textAlign: 'center' } },
+      e('div', { style: { fontSize: 44 } }, '⚠️'),
+      e('div', { style: { fontSize: 13, fontWeight: 700 } }, 'Confirmar Exclusão'),
+      e('div', { style: { fontSize: 11, color: '#666' } }, 'Esta ação não pode ser desfeita. Excluir:'),
+      e('div', { style: { background: '#e8e4da', border: '2.5px solid #000', padding: '10px 20px', fontSize: 12, fontWeight: 600, width: '100%', maxWidth: 320 } }, deleteConfirm ? deleteConfirm.nome : ''),
+      e('div', { style: { display: 'flex', gap: 10 } },
+        e('button', { style: { padding: '9px 20px', background: '#ff6b6b', border: '2.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 11, fontWeight: 700, boxShadow: '3px 3px 0 #000' }, onClick: () => deleteConfirm && this.deleteProduct(deleteConfirm.id) }, '🗑 SIM, EXCLUIR'),
+        e('button', { style: { padding: '9px 18px', background: 'transparent', border: '2.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 11 }, onClick: () => { const w = this.getWindow('delete'); if (w) this.closeWindow(w.id); } }, 'CANCELAR'),
+      ),
+    );
+  }
+
+  // ── RENDER: RELATÓRIO.SYS ─────────────────────────────
+
+  renderReportContent() {
+    const e = React.createElement;
+    const { products } = this.state;
+    const mono = "'IBM Plex Mono',monospace", serif = "'Playfair Display',serif";
+    const totalVal   = products.reduce((s, p) => s + p.quantidade * p.preco, 0);
+    const totalItems = products.reduce((s, p) => s + p.quantidade, 0);
+    const statusCnts = products.reduce((a, p) => { const st = this.calcStatus(p.quantidade); a[st] = (a[st] || 0) + 1; return a; }, {});
+    const byCategory = products.reduce((a, p) => {
+      if (!a[p.categoria]) a[p.categoria] = { qty: 0, val: 0, count: 0 };
+      a[p.categoria].qty += p.quantidade; a[p.categoria].val += p.quantidade * p.preco; a[p.categoria].count++;
+      return a;
+    }, {});
+    const maxCatVal  = Math.max(...Object.values(byCategory).map(v => v.val), 1);
+    const fmt = n => `R$ ${n.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`;
+    const SBG = { ativo: '#a8e063', baixo: '#ffd166', inativo: '#ff6b6b' };
+
+    return e('div', { 'data-no-drag': 'true', style: { flex: 1, overflowY: 'auto', padding: 14 } },
+      // KPIs
+      e('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10, marginBottom: 14 } },
+        ...[ ['💰', 'Valor em Estoque', fmt(totalVal)], ['📦', 'Total de Unidades', `${totalItems} un.`], ['🗂️', 'Produtos Distintos', String(products.length)] ].map(([ic, lb, val]) =>
+          e('div', { key: lb, style: { background: '#e8e4da', border: '2.5px solid #000', padding: '11px 13px', boxShadow: '3px 3px 0 #000' } },
+            e('div', { style: { fontSize: 9, color: '#888', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 5 } }, `${ic} ${lb}`),
+            e('div', { style: { fontSize: 16, fontWeight: 900, fontFamily: serif, color: '#1a1a1a', wordBreak: 'break-all' } }, val),
+          )
+        )
+      ),
+      // Status
+      e('div', { style: { marginBottom: 14 } },
+        e('div', { style: { fontSize: 9, fontWeight: 700, color: '#888', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 } }, 'STATUS DOS PRODUTOS'),
+        e('div', { style: { display: 'flex', gap: 8 } },
+          ...['ativo','baixo','inativo'].map(st =>
+            e('div', { key: st, style: { flex: 1, background: SBG[st], border: '2.5px solid #000', padding: '10px 12px', textAlign: 'center', boxShadow: '2px 2px 0 #000' } },
+              e('div', { style: { fontSize: 22, fontWeight: 900, fontFamily: serif } }, statusCnts[st] || 0),
+              e('div', { style: { fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 2 } }, st),
+            )
+          )
+        )
+      ),
+      // Gráfico dinâmico por categoria (v8.0 — barras proporcionais)
+      e('div', { style: { marginBottom: 14 } },
+        e('div', { style: { fontSize: 9, fontWeight: 700, color: '#888', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 } }, 'VALOR POR CATEGORIA (GRÁFICO)'),
+        e('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
+          ...Object.entries(byCategory).map(([cat, data]) => {
+            const pct = Math.round((data.val / maxCatVal) * 100);
+            return e('div', { key: cat },
+              e('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 9, marginBottom: 2, color: '#555' } },
+                e('span', { style: { fontWeight: 600 } }, cat),
+                e('span', null, fmt(data.val)),
+              ),
+              e('div', { style: { height: 16, background: '#dedad0', border: '1.5px solid #000' } },
+                e('div', { style: { height: '100%', width: `${pct}%`, background: '#1a1a1a', transition: 'width .4s' } })
+              ),
+            );
+          })
+        )
+      ),
+      // Tabela por categoria
+      e('div', null,
+        e('div', { style: { fontSize: 9, fontWeight: 700, color: '#888', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 } }, 'TABELA POR CATEGORIA'),
+        e('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: 11 } },
+          e('thead', null, e('tr', { style: { background: '#1a1a1a', color: '#f5f2ea' } }, ...['CATEGORIA','PRODUTOS','UNIDADES','VALOR TOTAL'].map((h, i) => e('th', { key: h, style: { padding: '7px 10px', textAlign: i === 0 ? 'left' : 'center', fontWeight: 700, fontSize: 9, borderRight: i < 3 ? '1px solid #333' : 'none' } }, h)))),
+          e('tbody', null, ...Object.entries(byCategory).map(([cat, data], i) =>
+            e('tr', { key: cat, style: { background: i % 2 === 0 ? '#f5f2ea' : '#ece9e0', borderBottom: '1.5px solid #d4d0c5' } },
+              e('td', { style: { padding: '7px 10px', fontWeight: 600, borderRight: '1px solid #d4d0c5' } }, cat),
+              e('td', { style: { padding: '7px 10px', textAlign: 'center', borderRight: '1px solid #d4d0c5' } }, data.count),
+              e('td', { style: { padding: '7px 10px', textAlign: 'center', fontWeight: 700, borderRight: '1px solid #d4d0c5' } }, data.qty),
+              e('td', { style: { padding: '7px 14px 7px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmt(data.val)),
+            )
+          ))
+        )
+      )
+    );
+  }
+
+  // ── RENDER: v8.0 BUSCAR.EXE (Slicer filters) ──────────
+
+  renderSearchContent() {
+    const e = React.createElement;
+    const { searchWin, products, categories } = this.state;
+    const mono  = "'IBM Plex Mono',monospace";
+    const SBG   = { ativo: '#a8e063', baixo: '#ffd166', inativo: '#ff6b6b' };
+    const fmt   = n => `R$ ${Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`;
+
+    let filtered = products;
+    if (searchWin.query)          filtered = filtered.filter(p => p.nome.toLowerCase().includes(searchWin.query.toLowerCase()) || p.categoria.toLowerCase().includes(searchWin.query.toLowerCase()));
+    if (searchWin.selCats.length) filtered = filtered.filter(p => searchWin.selCats.includes(p.categoria));
+    if (searchWin.selStatuses.length) filtered = filtered.filter(p => searchWin.selStatuses.includes(this.calcStatus(p.quantidade)));
+
+    const toggleCat = cat => this.setState(s => ({ searchWin: { ...s.searchWin, selCats: s.searchWin.selCats.includes(cat) ? s.searchWin.selCats.filter(c => c !== cat) : [...s.searchWin.selCats, cat] } }));
+    const toggleSt  = st  => this.setState(s => ({ searchWin: { ...s.searchWin, selStatuses: s.searchWin.selStatuses.includes(st) ? s.searchWin.selStatuses.filter(x => x !== st) : [...s.searchWin.selStatuses, st] } }));
+    const clearAll  = () => this.setState({ searchWin: { query: '', selCats: [], selStatuses: [] } });
+
+    const hasFilters = searchWin.query || searchWin.selCats.length || searchWin.selStatuses.length;
+
+    return e('div', { 'data-no-drag': 'true', style: { flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' } },
+      // Search bar
+      e('div', { style: { padding: '10px 12px', borderBottom: '2.5px solid #000', background: '#e8e4da', flexShrink: 0 } },
+        e('div', { style: { display: 'flex', gap: 8 } },
+          e('input', { type: 'text', placeholder: '🔍  Pesquisar produto ou categoria...', value: searchWin.query, onChange: ev => this.setState(s => ({ searchWin: { ...s.searchWin, query: ev.target.value } })), style: { flex: 1, padding: '7px 12px', border: '2.5px solid #000', fontFamily: mono, fontSize: 11, outline: 'none', background: '#fff' } }),
+          hasFilters && e('button', { style: { padding: '7px 12px', background: '#ff6b6b', border: '2.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 9, fontWeight: 700 }, onClick: clearAll }, '✕ LIMPAR'),
+        ),
+      ),
+      // Slicers
+      e('div', { style: { padding: '9px 12px', borderBottom: '2px solid #d4d0c5', background: '#f0ede4', flexShrink: 0 } },
+        e('div', { style: { fontSize: 9, fontWeight: 700, color: '#777', textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 5 } }, 'SLICER — CATEGORIA'),
+        e('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 9 } },
+          ...categories.map(cat => {
+            const active = searchWin.selCats.includes(cat);
+            return e('div', { key: cat, style: { padding: '4px 11px', border: '2px solid #000', background: active ? '#1a1a1a' : '#fff', color: active ? '#a8e063' : '#333', cursor: 'pointer', fontSize: 9, fontWeight: 700, boxShadow: active ? '2px 2px 0 #000' : 'none', userSelect: 'none' }, onClick: () => toggleCat(cat) }, cat);
+          })
+        ),
+        e('div', { style: { fontSize: 9, fontWeight: 700, color: '#777', textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 5 } }, 'SLICER — STATUS'),
+        e('div', { style: { display: 'flex', gap: 5 } },
+          ...['ativo','baixo','inativo'].map(st => {
+            const active = searchWin.selStatuses.includes(st);
+            return e('div', { key: st, style: { padding: '4px 14px', border: '2px solid #000', background: active ? SBG[st] : '#fff', color: '#1a1a1a', cursor: 'pointer', fontSize: 9, fontWeight: 700, boxShadow: active ? '2px 2px 0 #000' : 'none', userSelect: 'none' }, onClick: () => toggleSt(st) }, st.toUpperCase());
+          })
+        ),
+      ),
+      // Results table
+      e('div', { style: { flex: 1, overflowY: 'auto' } },
+        filtered.length === 0
+          ? e('div', { style: { padding: 36, textAlign: 'center', color: '#aaa', fontSize: 11 } }, '— nenhum resultado para estes filtros —')
+          : e('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: 11 } },
+              e('thead', null, e('tr', { style: { background: '#1a1a1a', color: '#f5f2ea', position: 'sticky', top: 0 } }, ...['PRODUTO','CATEGORIA','QTD','PREÇO','STATUS'].map((h, i) => e('th', { key: h, style: { padding: '8px 10px', textAlign: i === 0 ? 'left' : 'center', fontWeight: 700, fontSize: 9, borderRight: i < 4 ? '1px solid #333' : 'none', background: '#1a1a1a' } }, h)))),
+              e('tbody', null, ...filtered.map((p, i) =>
+                e('tr', { key: p.id, style: { background: i % 2 === 0 ? '#f5f2ea' : '#ece9e0', borderBottom: '1.5px solid #d4d0c5' } },
+                  e('td', { style: { padding: '7px 10px', fontWeight: 600, borderRight: '1px solid #d4d0c5' } }, p.nome),
+                  e('td', { style: { padding: '7px 10px', textAlign: 'center', borderRight: '1px solid #d4d0c5', fontSize: 10, color: '#555' } }, p.categoria),
+                  e('td', { style: { padding: '7px 10px', textAlign: 'center', fontWeight: 700, borderRight: '1px solid #d4d0c5', color: p.quantidade === 0 ? '#c00' : p.quantidade < 10 ? '#996600' : '#1a1a1a' } }, p.quantidade),
+                  e('td', { style: { padding: '7px 14px 7px 10px', textAlign: 'right', borderRight: '1px solid #d4d0c5', fontVariantNumeric: 'tabular-nums' } }, fmt(p.preco)),
+                  e('td', { style: { padding: '7px 10px', textAlign: 'center' } }, e('span', { style: { background: SBG[this.calcStatus(p.quantidade)], border: '2px solid #000', padding: '2px 7px', fontSize: 9, fontWeight: 700, display: 'inline-block' } }, this.calcStatus(p.quantidade).toUpperCase())),
+                )
+              ))
+            )
+      ),
+      // Footer count
+      e('div', { style: { padding: '4px 12px', borderTop: '2px solid #d4d0c5', background: '#e8e4da', fontSize: 9, color: '#888', flexShrink: 0 } },
+        `${filtered.length} resultado${filtered.length !== 1 ? 's' : ''} de ${products.length} produtos`,
+        hasFilters ? ' · filtros ativos' : '',
+      ),
+    );
+  }
+
+  // ── RENDER: v8.0 CATEGORIAS.EXE (integridade referencial) ──
+
+  renderCategoriesContent() {
+    const e = React.createElement;
+    const { catWin, categories, products } = this.state;
+    const mono = "'IBM Plex Mono',monospace";
+    const countOf = cat => products.filter(p => p.categoria === cat).length;
+    const inp = { border: '2.5px solid #000', background: '#fff', fontFamily: mono, fontSize: 11, padding: '7px 10px', outline: 'none' };
+
+    return e('div', { 'data-no-drag': 'true', style: { flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' } },
+      // Add form
+      e('div', { style: { padding: '10px 12px', borderBottom: '2.5px solid #000', background: '#e8e4da', flexShrink: 0 } },
+        e('div', { style: { fontSize: 9, fontWeight: 700, color: '#666', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 } }, 'NOVA CATEGORIA'),
+        e('div', { style: { display: 'flex', gap: 8 } },
+          e('input', { style: { ...inp, flex: 1 }, value: catWin.newName, onChange: ev => this.setState(s => ({ catWin: { ...s.catWin, newName: ev.target.value } })), placeholder: 'Nome da categoria...', onKeyDown: ev => ev.key === 'Enter' && this.addCategory() }),
+          e('button', { style: { padding: '7px 14px', background: '#a8e063', border: '2.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 10, fontWeight: 700, boxShadow: '2px 2px 0 #000', whiteSpace: 'nowrap' }, onClick: () => this.addCategory() }, '+ ADICIONAR'),
+        ),
+      ),
+      // List
+      e('div', { style: { flex: 1, overflowY: 'auto', padding: 12 } },
+        e('div', { style: { fontSize: 9, fontWeight: 700, color: '#888', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 9 } }, `${categories.length} CATEGORIAS CADASTRADAS`),
+        e('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+          ...categories.map(cat => {
+            const cnt = countOf(cat);
+            const editing = catWin.editOld === cat;
+            return e('div', { key: cat, style: { background: '#fff', border: '2.5px solid #000', padding: '8px 11px', display: 'flex', alignItems: 'center', gap: 8, boxShadow: '2px 2px 0 #000' } },
+              editing
+                ? e('input', { style: { ...inp, flex: 1, fontSize: 12, padding: '4px 8px' }, value: catWin.editNew, onChange: ev => this.setState(s => ({ catWin: { ...s.catWin, editNew: ev.target.value } })), onKeyDown: ev => ev.key === 'Enter' && this.renameCategory(cat), autoFocus: true })
+                : e('span', { style: { flex: 1, fontWeight: 600, fontSize: 12 } }, cat),
+              e('span', { style: { background: '#e8e4da', border: '1.5px solid #c8c4bc', padding: '2px 8px', fontSize: 9, color: '#666', fontWeight: 700, flexShrink: 0 } }, `${cnt} prod.`),
+              editing
+                ? e('div', { style: { display: 'flex', gap: 4 } },
+                    e('button', { style: { padding: '4px 10px', background: '#a8e063', border: '2px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 9, fontWeight: 700, boxShadow: '1px 1px 0 #000' }, onClick: () => this.renameCategory(cat) }, '✓ OK'),
+                    e('button', { style: { padding: '4px 10px', background: '#e8e4da', border: '2px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 9 }, onClick: () => this.setState(s => ({ catWin: { ...s.catWin, editOld: null, editNew: '' } })) }, '✕'),
+                  )
+                : e('div', { style: { display: 'flex', gap: 4 } },
+                    e('button', { style: { padding: '4px 10px', background: '#ffd166', border: '2px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 9, fontWeight: 700, boxShadow: '1px 1px 0 #000' }, onClick: () => this.setState(s => ({ catWin: { ...s.catWin, editOld: cat, editNew: cat } })) }, '✏ REN.'),
+                    e('button', { style: { padding: '4px 10px', background: '#ff6b6b', border: '2px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 9, fontWeight: 700, boxShadow: '1px 1px 0 #000' }, onClick: () => this.deleteCategory(cat) }, '🗑 DEL'),
+                  ),
+            );
+          })
+        )
+      ),
+      // Footer info
+      e('div', { style: { padding: '6px 12px', borderTop: '2.5px solid #000', background: '#e8e4da', fontSize: 9, color: '#777', flexShrink: 0 } },
+        '💡 Renomear atualiza automaticamente todos os produtos vinculados (integridade referencial cascata).',
+      ),
+    );
+  }
+
+  // ── RENDER: v9.0 WALLPAPER ────────────────────────────
+
+  renderWallpaperContent() {
+    const e = React.createElement;
+    const { wallpaper } = this.state;
+    const mono = "'IBM Plex Mono',monospace";
+    return e('div', { 'data-no-drag': 'true', style: { flex: 1, padding: 24, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, textAlign: 'center' } },
+      e('div', { style: { fontSize: 48 } }, '🖼️'),
+      e('div', { style: { fontSize: 13, fontWeight: 700 } }, 'Papel de Parede'),
+      e('div', { style: { fontSize: 11, color: '#666', maxWidth: 280 } }, wallpaper ? 'Papel de parede ativo. Envie outra imagem para substituir.' : 'Selecione uma imagem do seu dispositivo. Será convertida em Base64 e aplicada imediatamente.' ),
+      wallpaper && e('div', { style: { width: 200, height: 120, backgroundImage: `url(${wallpaper})`, backgroundSize: 'cover', backgroundPosition: 'center', border: '3px solid #000', boxShadow: '4px 4px 0 #000' } }),
+      e('div', { style: { display: 'flex', gap: 10 } },
+        e('button', { style: { padding: '11px 20px', background: '#f9a8d4', border: '2.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 11, fontWeight: 700, boxShadow: '3px 3px 0 #000' }, onClick: () => document.getElementById('wallpaper-input') && document.getElementById('wallpaper-input').click() }, '📁 ESCOLHER IMAGEM'),
+        wallpaper && e('button', { style: { padding: '11px 16px', background: '#ff6b6b', border: '2.5px solid #000', cursor: 'pointer', fontFamily: mono, fontSize: 11, fontWeight: 700, boxShadow: '3px 3px 0 #000' }, onClick: () => { this.removeWallpaper(); } }, '✕ REMOVER'),
+      ),
+      e('div', { style: { fontSize: 9, color: '#bbb', marginTop: 4 } }, 'FileReader API · Base64 DataURL · armazenamento em memória'),
+    );
+  }
+
+  // ── RENDER: WINDOW SHELL ──────────────────────────────
+
+  renderWindow(win) {
+    const e = React.createElement;
+    const TITLE_BG = { table: '#1a1a1a', new: '#1a3d25', edit: '#3d2600', delete: '#3d0000', report: '#1a1a4d', categories: '#0e3333', search: '#3d3000', wallpaper: '#3d1133' };
+    const ACCENT   = { table: '#a8e063', new: '#a8e063', edit: '#ffd166', delete: '#ff6b6b', report: '#c4b5fd', categories: '#67e8f9', search: '#fbbf24', wallpaper: '#f9a8d4' };
+
+    const statusBar = {
+      table:      `🗂️ ${this.state.products.length} produtos · ${this.state.selectedProduct ? 'selecionado: ' + this.state.selectedProduct.nome.substring(0,24) : 'clique para selecionar'}`,
+      new:        '📝 Preencha e clique em ADICIONAR PRODUTO',
+      edit:       `✏️ Editando: ${this.state.editProduct ? this.state.editProduct.nome.substring(0,30) : '—'}`,
+      delete:     '⚠️ Esta ação não pode ser desfeita',
+      report:     `📊 RELATORIOS.SYS · ${this.state.products.length} produtos · atualizado em ${this.state.clock}`,
+      categories: `🏷️ ${this.state.categories.length} categorias · integridade referencial cascata ativa`,
+      search:     `🔍 BUSCAR.EXE · ${this.state.products.length} produtos indexados · filtros Slicer`,
+      wallpaper:  `🖼️ v9.0 · FileReader API · Base64 DataURL`,
+    };
+
+    let content;
+    if (win.type === 'table')           content = this.renderTableContent();
+    else if (win.type === 'new')        content = this.renderFormContent(false);
+    else if (win.type === 'edit')       content = this.renderFormContent(true);
+    else if (win.type === 'delete')     content = this.renderDeleteContent();
+    else if (win.type === 'report')     content = this.renderReportContent();
+    else if (win.type === 'categories') content = this.renderCategoriesContent();
+    else if (win.type === 'search')     content = this.renderSearchContent();
+    else if (win.type === 'wallpaper')  content = this.renderWallpaperContent();
+
+    // Maximized windows fill the entire desktop area (below topbar)
+    const isMax = !!win.maximized;
+    const winStyle = isMax
+      ? { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, width: '100%', height: '100%', background: '#f5f2ea', border: '3.5px solid #000', boxShadow: 'none', zIndex: win.zIndex, display: win.minimized ? 'none' : 'flex', flexDirection: 'column', overflow: 'hidden' }
+      : { position: 'absolute', left: win.x, top: win.y, width: win.w, height: win.h, background: '#f5f2ea', border: '3.5px solid #000', boxShadow: '6px 6px 0 #000', zIndex: win.zIndex, display: win.minimized ? 'none' : 'flex', flexDirection: 'column', overflow: 'hidden' };
+
+    // 8-direction resize handles (hidden when maximized)
+    const EDGE = 5;  // px of invisible hit area along edges
+    const CORNER = 14; // px square for corner handles
+    const handles = isMax ? [] : [
+      // edges
+      { dir: 'n',  style: { position:'absolute', top:0,    left:CORNER,     right:CORNER,    height:EDGE,   cursor:'n-resize',  zIndex:10 } },
+      { dir: 's',  style: { position:'absolute', bottom:0, left:CORNER,     right:CORNER,    height:EDGE,   cursor:'s-resize',  zIndex:10 } },
+      { dir: 'w',  style: { position:'absolute', left:0,   top:CORNER,      bottom:CORNER,   width:EDGE,    cursor:'w-resize',  zIndex:10 } },
+      { dir: 'e',  style: { position:'absolute', right:0,  top:CORNER,      bottom:CORNER,   width:EDGE,    cursor:'e-resize',  zIndex:10 } },
+      // corners
+      { dir: 'nw', style: { position:'absolute', top:0,    left:0,          width:CORNER,    height:CORNER, cursor:'nw-resize', zIndex:11 } },
+      { dir: 'ne', style: { position:'absolute', top:0,    right:0,         width:CORNER,    height:CORNER, cursor:'ne-resize', zIndex:11 } },
+      { dir: 'sw', style: { position:'absolute', bottom:0, left:0,          width:CORNER,    height:CORNER, cursor:'sw-resize', zIndex:11 } },
+      { dir: 'se', style: { position:'absolute', bottom:0, right:0,         width:CORNER,    height:CORNER, cursor:'se-resize', zIndex:11 } },
+    ];
+
+    return e('div', { key: win.id, style: winStyle, onClick: () => this.focusWindow(win.id) },
+
+      // Resize handles (rendered first so they sit under content but over desktop)
+      ...handles.map(h => e('div', { key: h.dir, style: h.style, onMouseDown: ev => this.startResize(win.id, h.dir, ev) })),
+
+      // Title bar
+      e('div', {
+        style: { background: TITLE_BG[win.type] || '#1a1a1a', color: '#fff', padding: '7px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: isMax ? 'default' : 'grab', borderBottom: '3px solid #000', flexShrink: 0, userSelect: 'none' },
+        onMouseDown: ev => !isMax && this.startDrag(win.id, ev),
+        onDoubleClick: ev => { ev.stopPropagation(); this.toggleMaximize(win.id); },
+      },
+        e('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+          e('span', { style: { fontSize: 14 } }, win.icon),
+          e('span', { style: { fontSize: 11, fontWeight: 700, letterSpacing: 0.5 } }, win.title),
+          isMax && e('span', { style: { fontSize: 9, color: '#666', marginLeft: 4, letterSpacing: 1 } }, '[ MAXIMIZADO ]'),
+        ),
+        e('div', { 'data-no-drag': 'true', style: { display: 'flex', gap: 5 } },
+          // Minimize
+          e('button', {
+            title: 'Minimizar',
+            style: { width: 22, height: 22, background: ACCENT[win.type] || '#ffd166', border: '2px solid #000', cursor: 'pointer', fontSize: 11, fontWeight: 900, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+            onClick: ev => { ev.stopPropagation(); this.minimizeWindow(win.id); },
+          }, '–'),
+          // Maximize / Restore
+          e('button', {
+            title: isMax ? 'Restaurar' : 'Maximizar',
+            style: { width: 22, height: 22, background: '#e8e4da', border: '2px solid #000', cursor: 'pointer', fontSize: 9, fontWeight: 900, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+            onClick: ev => { ev.stopPropagation(); this.toggleMaximize(win.id); },
+          }, isMax ? '❐' : '□'),
+          // Close
+          e('button', {
+            title: 'Fechar',
+            style: { width: 22, height: 22, background: '#ff6b6b', border: '2px solid #000', cursor: 'pointer', fontSize: 12, fontWeight: 900, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+            onClick: ev => { ev.stopPropagation(); this.closeWindow(win.id); },
+          }, '✕'),
+        ),
+      ),
+
+      // Content
+      e('div', { style: { flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' } }, content),
+
+      // Status bar
+      e('div', { style: { background: '#e0dcd0', borderTop: '2px solid #000', padding: '3px 10px', fontSize: 9, color: '#777', flexShrink: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } },
+        statusBar[win.type] || '',
+      ),
+    );
+  }
+
+  // ── RENDER VALS ───────────────────────────────────────
+
+  renderVals() {
+    const { windows, clock, iconPos } = this.state;
+    const e = React.createElement;
+    const mono = "'IBM Plex Mono',monospace";
+
+    // Icon definitions
+    const iconDefs = [
+      { type: 'table',      icon: '🗂️', label: 'Manter.exe',        bg: '#a8e063', action: () => this.openWindow('table',      { title: 'Manter Estoque.exe', icon: '🗂️', x: 100,  y: 50,  w: 820, h: 510 }) },
+      { type: 'new',        icon: '📝', label: 'Novo.exe',           bg: '#ffd166', action: () => { this.setState({ formData: { nome: '', categoria: '', quantidade: '', preco: '' } }); this.openWindow('new', { title: 'Novo Produto.exe', icon: '📝', x: 220, y: 100, w: 480, h: 480 }); } },
+      { type: 'edit',       icon: '✏️', label: 'Editar.exe',         bg: '#ef8c4f', action: () => this.state.selectedProduct ? this.openEditWin(this.state.selectedProduct) : this.openWindow('table', { title: 'Manter Estoque.exe', icon: '🗂️', x: 100, y: 50, w: 820, h: 510 }) },
+      { type: 'delete',     icon: '🗑️', label: 'Excluir.exe',        bg: '#ff6b6b', action: () => this.state.selectedProduct ? this.openDeleteWin(this.state.selectedProduct) : this.openWindow('table', { title: 'Manter Estoque.exe', icon: '🗂️', x: 100, y: 50, w: 820, h: 510 }) },
+      { type: 'report',     icon: '📊', label: 'Relatório.sys',      bg: '#c4b5fd', action: () => this.openWindow('report',     { title: 'Relatório.sys', icon: '📊', x: 170, y: 80, w: 550, h: 520 }) },
+      { type: 'categories', icon: '🏷️', label: 'Categorias.exe',     bg: '#67e8f9', action: () => this.openWindow('categories', { title: 'Categorias.exe', icon: '🏷️', x: 210, y: 60, w: 460, h: 490 }) },
+      { type: 'search',     icon: '🔍', label: 'Buscar.exe',         bg: '#fbbf24', action: () => this.openWindow('search',     { title: 'Buscar.exe', icon: '🔍', x: 150, y: 90, w: 630, h: 520 }) },
+      { type: 'wallpaper',  icon: '🖼️', label: 'Papel de Parede',    bg: '#f9a8d4', action: () => this.openWindow('wallpaper',  { title: 'Papel de Parede.exe', icon: '🖼️', x: 280, y: 110, w: 420, h: 360 }) },
+    ];
+
+    // v8.0 — Draggable desktop icons
+    const iconsEl = e('div', { style: { position: 'absolute', inset: 0, pointerEvents: 'none' } },
+      ...iconDefs.map(({ type, icon, label, bg, action }) => {
+        const pos = iconPos[type];
+        return e('div', {
+          key: type,
+          style: { position: 'absolute', left: pos.x, top: pos.y, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, cursor: 'grab', width: 70, userSelect: 'none', zIndex: 50, pointerEvents: 'auto' },
+          onMouseDown: ev => this.startIconDrag(type, action, ev),
+        },
+          e('div', { style: { width: 54, height: 46, background: bg, border: '3px solid #000', boxShadow: '4px 4px 0 #000', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, pointerEvents: 'none' } }, icon),
+          e('span', { style: { fontSize: 8, color: '#1a1a1a', fontWeight: 700, textAlign: 'center', whiteSpace: 'nowrap', fontFamily: mono, background: 'rgba(245,242,234,0.75)', padding: '1px 4px', pointerEvents: 'none' } }, label),
+        );
+      })
+    );
+
+    // Hint (when no windows open)
+    const hint = windows.length === 0 ? e('div', {
+      style: { position: 'absolute', top: '50%', left: '55%', transform: 'translate(-50%,-50%)', background: '#fff', border: '3.5px solid #000', boxShadow: '6px 6px 0 #000', padding: '26px 34px', fontFamily: mono, pointerEvents: 'none', minWidth: 340 }
+    },
+      e('div', { style: { fontFamily: "'Playfair Display',serif", fontSize: 24, fontWeight: 900, color: '#1a1a1a', marginBottom: 3 } }, 'ESTOQUE.OS'),
+      e('div', { style: { fontSize: 9, color: '#aaa', marginBottom: 18, letterSpacing: 1 } }, 'ENTERPRISE CORE · v10.0'),
+      e('div', { style: { fontSize: 10, color: '#555', lineHeight: 2.1, textAlign: 'left', borderTop: '2px solid #e8e4da', paddingTop: 14 } },
+        e('div', null, '🗂️  Manter.exe   → Visualizar todos os produtos'),
+        e('div', null, '📝  Novo.exe     → Cadastrar produto'),
+        e('div', null, '✏️  Editar.exe   → Editar selecionado'),
+        e('div', null, '🗑️  Excluir.exe  → Remover selecionado'),
+        e('div', null, '📊  Relatório.sys → BI & gráficos dinâmicos'),
+        e('div', null, '🏷️  Categorias.exe → Gerir categorias'),
+        e('div', null, '🔍  Buscar.exe   → Pesquisa com filtros Slicer'),
+        e('div', null, '🖼️  Papel de Parede → Personalizar desktop'),
+      ),
+      e('div', { style: { marginTop: 14, fontSize: 9, color: '#ccc', borderTop: '1px solid #eee', paddingTop: 10, letterSpacing: 0.5 } }, 'Clique ou arraste os ícones à esquerda'),
+    ) : null;
+
+    const windowsEl = e('div', { style: { position: 'absolute', inset: 0, pointerEvents: 'none' } },
+      hint,
+      ...windows.map(w => e('div', { key: w.id, style: { pointerEvents: 'auto' } }, this.renderWindow(w)))
+    );
+
+    // v10.0 — Taskbar fused into topbar center
+    const taskbarEl = windows.length > 0
+      ? e('div', { style: { display: 'flex', gap: 5, overflow: 'hidden', alignItems: 'center', maxWidth: 800 } },
+          ...windows.map(w =>
+            e('div', { key: w.id,
+              style: { display: 'flex', alignItems: 'center', gap: 5, padding: '3px 9px', border: `2px solid ${w.minimized ? '#3a3a3a' : '#a8e063'}`, background: w.minimized ? '#222' : '#2d2d2d', cursor: 'pointer', minWidth: 90, maxWidth: 145, height: 26, flexShrink: 0 },
+              onClick: () => w.minimized ? this.focusWindow(w.id) : this.minimizeWindow(w.id),
+            },
+              e('span', { style: { fontSize: 11, flexShrink: 0 } }, w.icon),
+              e('span', { style: { color: w.minimized ? '#555' : '#bbb', fontSize: 9, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 } }, w.title),
+              e('span', { style: { color: '#444', fontSize: 8, flexShrink: 0 } }, w.minimized ? '▲' : '▬'),
+            )
+          )
+        )
+      : null;
+
+    return {
+      clock,
+      iconsEl,
+      windowsEl,
+      taskbarEl,
+      handleWallpaperChange: ev => this.handleWallpaperChange(ev),
+    };
+  }
+}
+
+</script>
+</body>
+</html>
